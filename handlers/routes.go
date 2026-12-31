@@ -113,6 +113,12 @@ func RegisterRoutes(app *fiber.App) {
 	app.Post("/admin/users/:id/delete", RequireMultiUser, RequireAdmin, DeleteUserAccount)
 	app.Post("/admin/users/:id/password", RequireMultiUser, RequireAdmin, ResetUserPassword)
 	app.Post("/account/password", RequireMultiUser, ChangeOwnPassword)
+	app.Post("/account/sso/link", RequireMultiUser, AccountSSOLink)
+	app.Post("/account/sso/unlink", RequireMultiUser, AccountSSOUnlink)
+	app.Post("/account/sso/pending/link", RequireMultiUser, AccountSSOPendingLink)
+	app.Post("/account/sso/pending/discard", RequireMultiUser, AccountSSOPendingDiscard)
+	app.Post("/admin/users/:id/sso/unlink", RequireMultiUser, RequireAdmin, AdminSSOUnlink)
+
 
 	// Database management
 	app.Get("/api/database/csrf-token", GenerateCSRFToken)

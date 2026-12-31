@@ -38,6 +38,8 @@ type fakeIDP struct {
 	userInfo map[string]interface{} // extra UserInfo claims
 	codes    map[string]pendingLogin
 	tokens   int
+	// discoveries counts requests for the discovery document.
+	discoveries int
 }
 
 type pendingLogin struct {
@@ -57,6 +59,9 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	issuer := f.srv.URL
 
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.discoveries++
+		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"issuer":                                issuer,
 			"authorization_endpoint":                issuer + "/authorize",
@@ -191,7 +196,10 @@ func ssoEnv(t *testing.T, idp *fakeIDP) {
 	t.Setenv(oidc.EnvClientID, idp.clientID)
 	t.Setenv(oidc.EnvClientSecret, idp.clientSecret)
 	t.Setenv(oidc.EnvRedirectURL, testRedirectURI)
-	for _, name := range []string{oidc.EnvAutoCreateUsers, oidc.EnvAdminGroup, oidc.EnvDefaultWorkspaceID, oidc.EnvDisablePasswordLogin, oidc.EnvUsernameClaim} {
+	for _, name := range []string{oidc.EnvAutoCreateUsers, oidc.EnvAdminGroup, oidc.EnvDefaultWorkspaceID, oidc.EnvDisablePasswordLogin, oidc.EnvUsernameClaim,
+		oidc.EnvEnabled, oidc.EnvDiscoveryURL, oidc.EnvAuthURL, oidc.EnvTokenURL, oidc.EnvUserInfoURL, oidc.EnvJWKSURL,
+		oidc.EnvAllowedGroups, oidc.EnvAllowedEmails, oidc.EnvAutoLinkUsers, oidc.EnvButtonLabel, EnvPublicURL, "DISABLE_AUTH",
+		oidc.EnvAllowAnyUser, EnvTrustedProxies, EnvTrustedProxyHeader, EnvAuthProxyUserHeader} {
 		t.Setenv(name, "")
 	}
 	oidc.Reset()
@@ -310,12 +318,18 @@ func TestSSOLinksAnExistingAccountByUsernameOrEmail(t *testing.T) {
 		t.Fatalf("bob was not linked: session %#v, %d accounts", session, db.CountUsers())
 	}
 
-	// Without a username claim the e-mail address is the username.
+	// Without a username claim the e-mail address is the username, but only
+	// a verified address links to an existing account: anyone can type an
+	// address into a profile.
 	mail, err := db.CreateUser("carol@example.com", "Carol", "correct horse battery", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idp.set("sub-carol", map[string]interface{}{"email": "carol@example.com"}, nil)
+	idp.set("sub-mallory", map[string]interface{}{"email": "carol@example.com"}, nil)
+	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID == mail.ID {
+		t.Fatalf("an unverified e-mail address took over carol's account: %#v", s)
+	}
+	idp.set("sub-carol", map[string]interface{}{"email": "carol@example.com", "email_verified": true}, nil)
 	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID != mail.ID {
 		t.Fatalf("carol was not linked by e-mail: %#v", s)
 	}
@@ -354,7 +368,7 @@ func TestSSOWithoutAutoCreateOnlyAdmitsKnownAccounts(t *testing.T) {
 
 	idp.set("sub-eve", map[string]interface{}{"preferred_username": "eve"}, nil)
 	refused := ssoLogin(t, app, idp)
-	if refused.location != "/login?error=oidc_no_account" || cookieValue(refused.header, SessionCookieName) != "" || db.CountUsers() != 1 {
+	if refused.location != "/login?error=oidc_link_pending" || cookieValue(refused.header, SessionCookieName) != "" || db.CountUsers() != 1 {
 		t.Fatalf("eve got in: %d %q, %d accounts", refused.status, refused.location, db.CountUsers())
 	}
 
@@ -431,28 +445,49 @@ func TestSSORejectsTamperedCallbacks(t *testing.T) {
 	}
 }
 
-func TestSSOIsOffWithoutAccountsOrConfiguration(t *testing.T) {
+func TestSSOIsOffWithoutConfigurationOrWhenDisabled(t *testing.T) {
 	idp := newFakeIDP(t)
 	ssoEnv(t, idp)
 	initTestDatabase(t)
 	app := ssoApp()
 
-	t.Setenv("MULTI_USER", "false")
-	if r := authDo(t, app, "", "GET", "/auth/oidc/start", nil, nil); r.status != http.StatusNotFound || SSOProviders() != nil || OIDCEnabled() {
-		t.Fatalf("single sign-on answered without accounts: %d", r.status)
-	}
-	t.Setenv("MULTI_USER", "true")
-	t.Setenv(oidc.EnvClientSecret, "")
-	if r := authDo(t, app, "", "GET", "/auth/oidc/start", nil, nil); r.status != http.StatusNotFound || SSOProviders() != nil {
-		t.Fatalf("single sign-on answered without a client secret: %d", r.status)
+	t.Setenv(oidc.EnvClientID, "")
+	if r := authDo(t, app, "", "GET", "/auth/oidc/start", nil, nil); r.status != http.StatusNotFound || SSOProviders("") != nil || OIDCEnabled() {
+		t.Fatalf("single sign-on answered without a client id: %d", r.status)
 	}
 	if !PasswordLoginAllowed() {
 		t.Fatal("password login must stay on without single sign-on")
 	}
+	t.Setenv(oidc.EnvClientID, idp.clientID)
+
+	// OIDC_ENABLED=false keeps the settings but switches the button off.
+	t.Setenv(oidc.EnvEnabled, "false")
+	if r := authDo(t, app, "", "GET", "/auth/oidc/start", nil, nil); r.status != http.StatusNotFound || SSOProviders("") != nil {
+		t.Fatalf("single sign-on answered with OIDC_ENABLED=false: %d", r.status)
+	}
+	t.Setenv(oidc.EnvEnabled, "")
+
+	// DISABLE_AUTH needs no sign-in at all.
+	t.Setenv("DISABLE_AUTH", "true")
+	if OIDCEnabled() {
+		t.Fatal("single sign-on is on with DISABLE_AUTH=true")
+	}
+	t.Setenv("DISABLE_AUTH", "")
+
+	// A public client (no secret) is fine: PKCE protects the code.
+	t.Setenv(oidc.EnvClientSecret, "")
+	if !OIDCEnabled() {
+		t.Fatal("a public client must be accepted")
+	}
 	t.Setenv(oidc.EnvClientSecret, idp.clientSecret)
-	providers := SSOProviders()
-	if len(providers) != 1 || providers[0].Name != "oidc" || providers[0].StartURL != "/auth/oidc/start" {
+	t.Setenv(oidc.EnvButtonLabel, "Sign in with PocketID")
+	providers := SSOProviders("")
+	if len(providers) != 1 || providers[0].Name != "oidc" || providers[0].StartURL != "/auth/oidc/start" || providers[0].Label != "Sign in with PocketID" {
 		t.Fatalf("providers = %#v", providers)
+	}
+	providers = SSOProviders("/oauth/authorize?client_id=x&state=y")
+	if providers[0].StartURL != "/auth/oidc/start?next=%2Foauth%2Fauthorize%3Fclient_id%3Dx%26state%3Dy" {
+		t.Fatalf("start URL does not carry next: %q", providers[0].StartURL)
 	}
 }
 

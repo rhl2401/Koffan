@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +71,8 @@ func Get(ctx context.Context, name string) (*Provider, error) {
 	if !ok {
 		return nil, ErrNotConfigured
 	}
-	key := cfg.IssuerURL + "\x00" + cfg.ClientID + "\x00" + cfg.ClientSecret + "\x00" + strings.Join(cfg.Scopes, " ")
+	key := strings.Join([]string{cfg.IssuerURL, cfg.DiscoveryURL, cfg.AuthURL, cfg.TokenURL, cfg.UserInfoURL, cfg.JWKSURL,
+		cfg.ClientID, cfg.ClientSecret, strings.Join(cfg.Scopes, " ")}, "\x00")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -89,7 +92,7 @@ func Get(ctx context.Context, name string) (*Provider, error) {
 		return nil, err
 	}
 	registry[name] = &entry{key: key, provider: p}
-	log.Printf("[OIDC] Provider %q ready: issuer %s", name, cfg.IssuerURL)
+	log.Printf("[OIDC] Provider %q ready: issuer %s", name, p.issuer)
 	return p, nil
 }
 
@@ -104,14 +107,14 @@ func Reset() {
 func newProvider(ctx context.Context, cfg Config) (*Provider, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	provider, err := gooidc.NewProvider(ctx, cfg.IssuerURL)
+	provider, issuer, err := discover(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: discovery at %s failed: %w", cfg.IssuerURL, err)
+		return nil, err
 	}
 	return &Provider{
 		name:     cfg.Name,
 		cfg:      cfg,
-		issuer:   cfg.IssuerURL,
+		issuer:   issuer,
 		provider: provider,
 		oauth2: oauth2.Config{
 			ClientID:     cfg.ClientID,
@@ -123,11 +126,98 @@ func newProvider(ctx context.Context, cfg Config) (*Provider, error) {
 	}, nil
 }
 
+// discover finds the provider's endpoints in one of three ways: standard
+// discovery at the issuer, a discovery document at another address
+// (OIDC_DISCOVERY_URL), or no discovery at all when every endpoint is set by
+// hand. Endpoints set by hand always win over discovered ones, so a single
+// address Koffan cannot reach (a public token URL behind NAT, say) can be
+// replaced without giving up discovery.
+func discover(ctx context.Context, cfg Config) (*gooidc.Provider, string, error) {
+	var pc gooidc.ProviderConfig
+	switch {
+	case cfg.ManualEndpoints():
+		pc.IssuerURL = cfg.IssuerURL
+	case cfg.DiscoveryURL != "":
+		doc, err := fetchDiscovery(ctx, cfg.DiscoveryURL)
+		if err != nil {
+			return nil, "", err
+		}
+		pc = *doc
+	case !hasEndpointOverrides(cfg):
+		p, err := gooidc.NewProvider(ctx, cfg.IssuerURL)
+		if err != nil {
+			return nil, "", fmt.Errorf("oidc: discovery at %s failed: %w", cfg.IssuerURL, err)
+		}
+		return p, cfg.IssuerURL, nil
+	default:
+		doc, err := fetchDiscovery(ctx, strings.TrimSuffix(cfg.IssuerURL, "/")+"/.well-known/openid-configuration")
+		if err != nil {
+			return nil, "", err
+		}
+		if doc.IssuerURL != cfg.IssuerURL {
+			return nil, "", fmt.Errorf("oidc: issuer did not match the issuer returned by provider, expected %q got %q", cfg.IssuerURL, doc.IssuerURL)
+		}
+		pc = *doc
+	}
+	// The issuer id_tokens must carry: the configured one wins over the document's.
+	if cfg.IssuerURL != "" {
+		pc.IssuerURL = cfg.IssuerURL
+	}
+	overrides := []struct {
+		value  string
+		target *string
+	}{
+		{cfg.AuthURL, &pc.AuthURL}, {cfg.TokenURL, &pc.TokenURL},
+		{cfg.UserInfoURL, &pc.UserInfoURL}, {cfg.JWKSURL, &pc.JWKSURL},
+	}
+	for _, o := range overrides {
+		if o.value != "" {
+			*o.target = o.value
+		}
+	}
+	switch {
+	case pc.IssuerURL == "":
+		return nil, "", errors.New("oidc: no issuer: set " + EnvIssuerURL + " or use a discovery document that names one")
+	case pc.AuthURL == "" || pc.TokenURL == "" || pc.JWKSURL == "":
+		return nil, "", errors.New("oidc: the authorization, token and JWKS endpoints are all needed")
+	}
+	return pc.NewProvider(ctx), pc.IssuerURL, nil
+}
+
+func hasEndpointOverrides(cfg Config) bool {
+	return cfg.AuthURL != "" || cfg.TokenURL != "" || cfg.UserInfoURL != "" || cfg.JWKSURL != ""
+}
+
+// fetchDiscovery reads an OpenID configuration document.
+func fetchDiscovery(ctx context.Context, url string) (*gooidc.ProviderConfig, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: discovery at %s failed: %w", url, err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: discovery at %s failed: %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("oidc: discovery at %s failed: %s", url, resp.Status)
+	}
+	var doc gooidc.ProviderConfig
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("oidc: discovery at %s returned an unreadable document: %w", url, err)
+	}
+	return &doc, nil
+}
+
 // Name is the provider's slug in routes and logs.
 func (p *Provider) Name() string { return p.name }
 
 // Config returns the configuration the provider was built with.
 func (p *Provider) Config() Config { return p.cfg }
+
+// Issuer is the issuer id_tokens are checked against. It also keys the
+// stored identity links.
+func (p *Provider) Issuer() string { return p.issuer }
 
 // AuthCodeURL is where the browser goes to sign in. Every request carries a
 // nonce (bound to the id_token) and a PKCE S256 challenge; providers that do

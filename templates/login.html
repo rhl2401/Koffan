@@ -103,6 +103,7 @@
 
         {{if .PasswordLogin}}
         <form action="/login" method="POST">
+            {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
             {{if .MultiUser}}
             <div class="mb-4">
                 <label for="username" class="block text-stone-600 dark:text-stone-400 text-sm font-medium mb-2" x-text="t('login.username')">

@@ -93,26 +93,13 @@ func main() {
 		}
 	}
 
-	// Single sign-on needs accounts. Discovery runs in the background so a
-	// provider that starts after Koffan (same compose file) only delays the
-	// first login, never the start.
-	switch {
-	case oidc.Configured() && !handlers.MultiUser():
-		log.Printf("%s is ignored unless MULTI_USER=true", oidc.EnvIssuerURL)
-	case oidc.Configured():
-		for _, cfg := range oidc.Configs() {
-			log.Printf("Single sign-on is enabled: provider %q, issuer %s", cfg.Name, cfg.IssuerURL)
-			go func(name string) {
-				if _, err := oidc.Get(context.Background(), name); err != nil {
-					log.Printf("[OIDC] %v; the next login attempt retries", err)
-				}
-			}(cfg.Name)
-		}
-		if oidc.PasswordLoginDisabled() {
-			log.Println("Password login is turned off; everyone signs in through the identity provider")
-		}
-	case os.Getenv(oidc.EnvIssuerURL) != "" || os.Getenv(oidc.EnvClientID) != "" || os.Getenv(oidc.EnvClientSecret) != "":
-		log.Printf("Single sign-on is off: %s, %s and %s must all be set", oidc.EnvIssuerURL, oidc.EnvClientID, oidc.EnvClientSecret)
+	// Single sign-on. Discovery runs in the background so a provider that
+	// starts after Koffan (same compose file) only delays the first login,
+	// never the start.
+	logSingleSignOn()
+
+	if handlers.TrustedProxiesConfigured() {
+		log.Printf("Trusted proxies: %s; client addresses are read from %s on requests they forward", os.Getenv(handlers.EnvTrustedProxies), "the forwarding header")
 	}
 
 	if v := os.Getenv("API_WORKSPACE_ID"); v != "" {
@@ -284,7 +271,7 @@ func main() {
 	app.Post("/login", handlers.LoginRateLimitMiddleware, handlers.Login)
 	app.Post("/logout", handlers.Logout)
 
-	// Single sign-on (before middleware; only answers with MULTI_USER=true)
+	// Single sign-on (before middleware; only answers when configured)
 	app.Get(handlers.OIDCStartPath, handlers.OIDCStart)
 	app.Get(handlers.OIDCCallbackPath, handlers.OIDCCallback)
 
@@ -311,5 +298,54 @@ func main() {
 	log.Printf("Starting server on port %s", port)
 	if err := app.Listen(":" + port); err != nil {
 		log.Printf("Server stopped: %v", err)
+	}
+}
+
+// logSingleSignOn explains the single sign-on settings at startup and warms
+// up provider discovery.
+func logSingleSignOn() {
+	cfg := oidc.Load()
+	switch {
+	case !oidc.Enabled() && cfg.Configured():
+		log.Printf("Single sign-on is configured but %s=false switches it off", oidc.EnvEnabled)
+		return
+	case cfg.Problem() != "":
+		log.Printf("Single sign-on is off: %s", cfg.Problem())
+		return
+	case !oidc.Configured():
+		return
+	case os.Getenv("DISABLE_AUTH") == "true":
+		log.Println("Single sign-on is ignored because DISABLE_AUTH=true")
+		return
+	}
+	for _, cfg := range oidc.Configs() {
+		where := cfg.IssuerURL
+		switch {
+		case cfg.ManualEndpoints():
+			where += " (endpoints set by hand)"
+		case cfg.DiscoveryURL != "":
+			where = cfg.DiscoveryURL + " (discovery document)"
+		}
+		mode := "each person signs in to their own account"
+		if !handlers.MultiUser() {
+			mode = "no accounts: whoever the provider signs in gets the shared workspace, like the shared password"
+		}
+		if cfg.Closed() {
+			if !handlers.MultiUser() {
+				log.Printf("Single sign-on is off: %s is a public sign-in service, where anyone can have an account. Set %s or %s to choose who may sign in, or %s=true to admit everyone", where, oidc.EnvAllowedEmails, oidc.EnvAllowedGroups, oidc.EnvAllowAnyUser)
+				continue
+			}
+			log.Printf("Single sign-on is enabled: provider %q at %s; it is a public sign-in service without %s or %s, so only accounts that are already linked can sign in and none are created", cfg.Name, where, oidc.EnvAllowedEmails, oidc.EnvAllowedGroups)
+		} else {
+			log.Printf("Single sign-on is enabled: provider %q at %s; %s", cfg.Name, where, mode)
+		}
+		go func(name string) {
+			if _, err := oidc.Get(context.Background(), name); err != nil {
+				log.Printf("[OIDC] %v; the next login attempt retries", err)
+			}
+		}(cfg.Name)
+	}
+	if oidc.PasswordLoginDisabled() {
+		log.Println("Password login is turned off; everyone signs in through the identity provider")
 	}
 }

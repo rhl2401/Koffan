@@ -88,10 +88,11 @@ var workspaceErrors = map[string]bool{
 	"invalid_username": true, "username_too_long": true, "password_too_short": true,
 	"user_exists": true, "cannot_delete_self": true, "password_too_long": true, "sole_owner": true,
 	"wrong_password": true, "rate_limited": true, "cannot_delete_api": true, "last_admin": true,
+	"sso_link_taken": true, "sso_unlink_no_password": true,
 }
 
 // workspaceNotices are the confirmations the page can show after a change.
-var workspaceNotices = map[string]bool{"password_changed": true, "password_reset": true, "account_created": true}
+var workspaceNotices = map[string]bool{"password_changed": true, "password_reset": true, "account_created": true, "sso_linked": true, "sso_unlinked": true, "sso_merged": true}
 
 // ValidUsername refuses anything that cannot be typed and compared reliably:
 // spaces, commas, control and invisible format characters.
@@ -189,6 +190,12 @@ func GetWorkspacesPage(c *fiber.Ctx) error {
 		"AllUsers":         users,
 		"SSOUsers":         ssoUsers,
 		"HasPassword":      db.HasPassword(user.ID),
+		"SSOEnabled":       OIDCEnabled(),
+		"SSOLinked":        db.UserHasOIDCIdentity(user.ID, ""),
+		"SSOIdentities":    ssoIdentityViews(user.ID),
+		"SSOCanUnlink":     canDropSignIn(user.ID),
+		"PendingLink":      pendingLink(c),
+		"SSOLabel":         ssoButtonLabel(),
 		"MinPassword":      MinPasswordLength,
 		"Icons":            WorkspaceIcons,
 	}))
@@ -400,7 +407,7 @@ func DeleteUserAccount(c *fiber.Ctx) error {
 // used to lock the owner out, and wrong guesses count against the login limit.
 func ChangeOwnPassword(c *fiber.Ctx) error {
 	user := CurrentUser(c)
-	ip := c.IP()
+	ip := ClientIP(c)
 	if loginLimiter != nil {
 		if blocked, _ := loginLimiter.IsBlocked(ip); blocked {
 			return workspaceRedirect(c, "rate_limited")

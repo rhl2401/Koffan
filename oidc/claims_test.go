@@ -37,17 +37,26 @@ func TestIdentityFromClaimsIsLenientAboutTypes(t *testing.T) {
 }
 
 func TestLoadReadsTheEnvironment(t *testing.T) {
-	t.Setenv(EnvIssuerURL, "")
-	t.Setenv(EnvClientID, "")
-	t.Setenv(EnvClientSecret, "")
+	for _, name := range []string{EnvIssuerURL, EnvClientID, EnvClientSecret, EnvEnabled, EnvDiscoveryURL, EnvAuthURL, EnvTokenURL, EnvJWKSURL, EnvUserInfoURL} {
+		t.Setenv(name, "")
+	}
 	if Configured() {
 		t.Fatal("configured without any variables")
 	}
 	t.Setenv(EnvIssuerURL, " https://idp.example.com ")
-	t.Setenv(EnvClientID, "koffan")
-	if Configured() {
-		t.Fatal("configured without a client secret")
+	if Configured() || Load().Problem() == "" {
+		t.Fatal("configured without a client id")
 	}
+	// A public client needs no secret: PKCE protects the code.
+	t.Setenv(EnvClientID, "koffan")
+	if !Configured() {
+		t.Fatal("a public client must be accepted")
+	}
+	t.Setenv(EnvEnabled, "false")
+	if Configured() {
+		t.Fatal("OIDC_ENABLED=false must switch single sign-on off")
+	}
+	t.Setenv(EnvEnabled, "")
 	t.Setenv(EnvClientSecret, "s3cret")
 	t.Setenv(EnvAutoCreateUsers, "false")
 	t.Setenv(EnvDefaultWorkspaceID, "7")
@@ -65,5 +74,45 @@ func TestLoadReadsTheEnvironment(t *testing.T) {
 	}
 	if PasswordLoginDisabled() {
 		t.Fatal("password login disabled by default")
+	}
+}
+
+func TestAllowListsAndEndpointConfiguration(t *testing.T) {
+	cfg := Config{AllowedGroups: []string{"family"}, AllowedEmails: []string{"@example.com", "guest@other.org"}}
+	cases := []struct {
+		id   Identity
+		want bool
+	}{
+		{Identity{Groups: []string{"family"}}, true},
+		{Identity{Email: "a@example.com", EmailVerified: true}, true},
+		{Identity{Email: "A@EXAMPLE.COM", EmailVerified: true}, true},
+		{Identity{Email: "a@example.com"}, false},
+		{Identity{Email: "a@notexample.com", EmailVerified: true}, false},
+		{Identity{Email: "guest@other.org", EmailVerified: true}, true},
+		{Identity{Email: "other@other.org", EmailVerified: true}, false},
+		{Identity{}, false},
+	}
+	for _, c := range cases {
+		id := c.id
+		if got := cfg.Allows(&id); got != c.want {
+			t.Errorf("Allows(%+v) = %v, want %v", c.id, got, c.want)
+		}
+	}
+	if !(Config{}).Allows(&Identity{}) {
+		t.Error("without lists everyone is allowed")
+	}
+	manual := Config{ClientID: "c", AuthURL: "https://a", TokenURL: "https://t", JWKSURL: "https://j"}
+	if manual.Configured() || manual.Problem() == "" {
+		t.Error("manual endpoints without an issuer accepted")
+	}
+	manual.IssuerURL = "https://issuer"
+	if !manual.Configured() || !manual.ManualEndpoints() {
+		t.Error("complete manual endpoints refused")
+	}
+	if !(Config{ClientID: "c", DiscoveryURL: "https://d/.well-known/openid-configuration"}).Configured() {
+		t.Error("a discovery URL alone must be enough")
+	}
+	if (Config{ClientID: "c", AuthURL: "https://a"}).Configured() {
+		t.Error("a lone endpoint accepted")
 	}
 }

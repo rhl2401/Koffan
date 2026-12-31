@@ -450,6 +450,29 @@
                     </div>
                 </div>
 
+                {{if .MultiUser}}
+                <!-- Account: password and linked sign-ins -->
+                <a href="/workspaces#account" data-setting="account"
+                   class="mb-3 w-full flex items-center gap-3 p-3 bg-stone-50 dark:bg-stone-700 rounded-xl text-left hover:bg-stone-100 dark:hover:bg-stone-600 transition-colors">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-stone-700 dark:text-stone-200" x-text="t('workspaces.account_title')"></p>
+                        <p class="text-xs text-stone-400 dark:text-stone-500" x-text="t('workspaces.account_settings_hint')"></p>
+                    </div>
+                    <svg class="w-4 h-4 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </a>
+                {{end}}
+                {{if .MCPEnabled}}
+                <!-- Connected apps (MCP) -->
+                <a href="/connected-apps" data-setting="connected-apps"
+                   class="mb-6 w-full flex items-center gap-3 p-3 bg-stone-50 dark:bg-stone-700 rounded-xl text-left hover:bg-stone-100 dark:hover:bg-stone-600 transition-colors">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-stone-700 dark:text-stone-200" x-text="t('oauth.connected_apps')"></p>
+                        <p class="text-xs text-stone-400 dark:text-stone-500" x-text="t('oauth.connected_apps_short')"></p>
+                    </div>
+                    <svg class="w-4 h-4 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </a>
+                {{end}}
+
                 <!-- Language Selection -->
                 <div class="mb-6">
                     <label class="block text-sm font-medium text-stone-600 dark:text-stone-400 mb-2" x-text="t('settings.language')"></label>

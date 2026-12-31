@@ -26,6 +26,12 @@ type Flow struct {
 	Nonce     string `json:"nonce"`
 	Verifier  string `json:"verifier"`
 	CreatedAt int64  `json:"created_at"`
+	// Next is the local path to return to after signing in (an OAuth
+	// consent page, for example). Callers must check it is local.
+	Next string `json:"next,omitempty"`
+	// LinkUserID is set when a signed-in account links its identity instead
+	// of signing in; the callback only accepts it for the same account.
+	LinkUserID int64 `json:"link_user_id,omitempty"`
 }
 
 // NewFlow draws a fresh state, nonce and PKCE verifier for a provider.

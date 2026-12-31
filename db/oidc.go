@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"errors"
 	"log"
 	"strings"
 )
@@ -21,9 +23,31 @@ func migrateOIDC() {
 			PRIMARY KEY (issuer, subject)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_oidc_identities_user ON oidc_identities(user_id)`,
+		// Identities waiting to be linked: someone signed in at the provider
+		// but no account uses that sign-in yet. They link it by signing in
+		// with their password and confirming.
+		`CREATE TABLE IF NOT EXISTS oidc_pending_links (
+			hash TEXT PRIMARY KEY,
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			username TEXT NOT NULL DEFAULT '',
+			expires_at INTEGER NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := DB.Exec(stmt); err != nil {
+			log.Fatal("Single sign-on migration failed:", err)
+		}
+	}
+	// What the provider said about the identity, so people can tell their
+	// linked sign-ins apart. Added later; ignore "duplicate column".
+	for _, col := range []string{
+		`ALTER TABLE oidc_identities ADD COLUMN email TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE oidc_identities ADD COLUMN username TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE oidc_identities ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := DB.Exec(col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			log.Fatal("Single sign-on migration failed:", err)
 		}
 	}
@@ -124,4 +148,173 @@ func UpdateDisplayName(userID int64, displayName string) error {
 	}
 	_, err := DB.Exec(`UPDATE users SET display_name = ? WHERE id = ?`, displayName, userID)
 	return err
+}
+
+// UserHasOIDCIdentity reports whether an account is linked to some subject
+// at the issuer, or at any issuer when issuer is "".
+func UserHasOIDCIdentity(userID int64, issuer string) bool {
+	var n int
+	var err error
+	if issuer == "" {
+		err = DB.QueryRow(`SELECT COUNT(*) FROM oidc_identities WHERE user_id = ?`, userID).Scan(&n)
+	} else {
+		err = DB.QueryRow(`SELECT COUNT(*) FROM oidc_identities WHERE user_id = ? AND issuer = ?`, userID, issuer).Scan(&n)
+	}
+	return err == nil && n > 0
+}
+
+// UnlinkOIDCIdentities removes every identity link of an account.
+func UnlinkOIDCIdentities(userID int64) error {
+	_, err := DB.Exec(`DELETE FROM oidc_identities WHERE user_id = ?`, userID)
+	return err
+}
+
+// OIDCIdentity is one linked sign-in of an account.
+type OIDCIdentity struct {
+	Issuer      string
+	Subject     string
+	Email       string
+	Username    string
+	CreatedAt   int64
+	LastLoginAt int64
+}
+
+// TouchOIDCIdentity records what the provider said about an identity and
+// when it was last used to sign in.
+func TouchOIDCIdentity(issuer, subject, email, username string) {
+	DB.Exec(`UPDATE oidc_identities SET email = ?, username = ?, last_login_at = strftime('%s', 'now') WHERE issuer = ? AND subject = ?`,
+		email, username, issuer, subject)
+}
+
+// OIDCIdentitiesFor lists the sign-ins linked to an account, oldest first.
+func OIDCIdentitiesFor(userID int64) ([]OIDCIdentity, error) {
+	rows, err := DB.Query(`SELECT issuer, subject, email, username, created_at, last_login_at FROM oidc_identities WHERE user_id = ? ORDER BY created_at, subject`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OIDCIdentity
+	for rows.Next() {
+		var id OIDCIdentity
+		if err := rows.Scan(&id.Issuer, &id.Subject, &id.Email, &id.Username, &id.CreatedAt, &id.LastLoginAt); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// UnlinkOIDCIdentity removes one linked sign-in of an account.
+func UnlinkOIDCIdentity(userID int64, issuer, subject string) (bool, error) {
+	res, err := DB.Exec(`DELETE FROM oidc_identities WHERE user_id = ? AND issuer = ? AND subject = ?`, userID, issuer, subject)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// MergeSSOAccount folds an account that only signs in through single sign-on
+// (no password) into another account, after the person proved they control
+// both: its sign-ins, workspace memberships (keeping the stronger role)
+// and administrator flag move over, and it is deleted.
+func MergeSSOAccount(fromID, intoID int64) error {
+	if fromID == intoID {
+		return nil
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var hash string
+	var isAdmin bool
+	if err := tx.QueryRow(`SELECT password_hash, is_admin FROM users WHERE id = ?`, fromID).Scan(&hash, &isAdmin); err != nil {
+		return err
+	}
+	if hash != "" {
+		return errors.New("only accounts without a password can be merged")
+	}
+	rows, err := tx.Query(`SELECT workspace_id, role FROM workspace_members WHERE user_id = ?`, fromID)
+	if err != nil {
+		return err
+	}
+	type membership struct {
+		workspace int64
+		role      string
+	}
+	var memberships []membership
+	for rows.Next() {
+		var m membership
+		if err := rows.Scan(&m.workspace, &m.role); err != nil {
+			rows.Close()
+			return err
+		}
+		memberships = append(memberships, m)
+	}
+	rows.Close()
+	for _, m := range memberships {
+		var current string
+		err := tx.QueryRow(`SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?`, m.workspace, intoID).Scan(&current)
+		switch {
+		case err == sql.ErrNoRows:
+			if _, err := tx.Exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (?, ?, ?)`, m.workspace, intoID, m.role); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case m.role == RoleOwner && current != RoleOwner:
+			if _, err := tx.Exec(`UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND user_id = ?`, RoleOwner, m.workspace, intoID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, stmt := range []string{
+		`UPDATE oidc_identities SET user_id = ? WHERE user_id = ?`,
+	} {
+		if _, err := tx.Exec(stmt, intoID, fromID); err != nil {
+			return err
+		}
+	}
+	if isAdmin {
+		if _, err := tx.Exec(`UPDATE users SET is_admin = TRUE WHERE id = ?`, intoID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, fromID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM users WHERE id = ?`, fromID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PendingLink is an identity waiting to be linked to an account.
+type PendingLink struct {
+	Issuer, Subject, Email, Username string
+}
+
+// SavePendingLink remembers an identity for ten minutes under token.
+func SavePendingLink(token string, p PendingLink) error {
+	DB.Exec(`DELETE FROM oidc_pending_links WHERE expires_at < strftime('%s', 'now')`)
+	_, err := DB.Exec(`INSERT INTO oidc_pending_links (hash, issuer, subject, email, username, expires_at) VALUES (?, ?, ?, ?, ?, strftime('%s', 'now') + 600)`,
+		HashSecret(token), p.Issuer, p.Subject, p.Email, p.Username)
+	return err
+}
+
+// GetPendingLink returns a pending identity that has not expired.
+func GetPendingLink(token string) (*PendingLink, error) {
+	var p PendingLink
+	err := DB.QueryRow(`SELECT issuer, subject, email, username FROM oidc_pending_links WHERE hash = ? AND expires_at >= strftime('%s', 'now')`, HashSecret(token)).
+		Scan(&p.Issuer, &p.Subject, &p.Email, &p.Username)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// DeletePendingLink forgets a pending identity.
+func DeletePendingLink(token string) {
+	DB.Exec(`DELETE FROM oidc_pending_links WHERE hash = ?`, HashSecret(token))
 }

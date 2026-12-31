@@ -83,6 +83,11 @@ func isAuthDisabled() bool {
 // isSecureConnection checks if the request came over HTTPS
 // Works both directly and behind reverse proxies
 func isSecureConnection(c *fiber.Ctx) bool {
+	// With TRUSTED_PROXIES only those proxies may say the original request
+	// was HTTPS; Fiber's Protocol() would believe anyone's headers.
+	if !forwardedHeadersTrusted(c) {
+		return c.Context().IsTLS()
+	}
 	// Check X-Forwarded-Proto header (set by reverse proxies)
 	if c.Get("X-Forwarded-Proto") == "https" {
 		return true
@@ -114,15 +119,20 @@ func LoginPage(c *fiber.Ctx) error {
 	if sessionID != "" {
 		session, err := db.GetSession(sessionID)
 		if err == nil && session.ExpiresAt > time.Now().Unix() {
+			if next := safeNext(c.Query("next")); next != "" {
+				return c.Redirect(next)
+			}
 			return c.Redirect("/")
 		}
 	}
+	next := safeNext(c.Query("next"))
 	return c.Render("login", withPageI18n(c, fiber.Map{
 		"Error":         c.Query("error"),
 		"MultiUser":     MultiUser(),
 		"PasswordLogin": PasswordLoginAllowed(),
-		"SSOProviders":  SSOProviders(),
+		"SSOProviders":  SSOProviders(next),
 		"OIDCError":     knownCode(oidcErrors, c.Query("error")),
+		"Next":          next,
 	}), "")
 }
 
@@ -135,8 +145,9 @@ func Login(c *fiber.Ctx) error {
 		return sendError(c, fiber.StatusForbidden, "error.password_login_disabled")
 	}
 
-	ip := c.IP()
+	ip := ClientIP(c)
 	password := c.FormValue("password")
+	next := safeNext(c.FormValue("next"))
 
 	// With MULTI_USER the credentials are a username and that user's password;
 	// otherwise the single shared APP_PASSWORD.
@@ -155,10 +166,10 @@ func Login(c *fiber.Ctx) error {
 		if loginLimiter != nil {
 			if loginLimiter.RecordAttempt(ip) {
 				// Limit exceeded, redirect with rate_limited error
-				return c.Redirect("/login?error=rate_limited")
+				return c.Redirect(loginErrorURL("rate_limited", next))
 			}
 		}
-		return c.Redirect("/login?error=1")
+		return c.Redirect(loginErrorURL("1", next))
 	}
 
 	// Successful login - reset attempts
@@ -166,7 +177,32 @@ func Login(c *fiber.Ctx) error {
 		loginLimiter.ResetAttempts(ip)
 	}
 
-	// Create session
+	if err := startSession(c, user); err != nil {
+		return err
+	}
+	if next != "" {
+		return c.Redirect(next)
+	}
+	// A sign-in at the provider is waiting to be linked: show it.
+	if user != nil && pendingLink(c) != nil {
+		return c.Redirect("/workspaces")
+	}
+	return c.Redirect("/")
+}
+
+// loginErrorURL sends a failed login back to the form, keeping the page the
+// person was on the way to.
+func loginErrorURL(code, next string) string {
+	target := "/login?error=" + url.QueryEscape(code)
+	if next != "" {
+		target += "&next=" + url.QueryEscape(next)
+	}
+	return target
+}
+
+// startSession signs the browser in: an account session for user, or the
+// shared session when user is nil (no accounts).
+func startSession(c *fiber.Ctx, user *db.User) error {
 	sessionID := generateSessionID()
 	expiresAt := time.Now().Add(getSessionDuration())
 
@@ -182,7 +218,6 @@ func Login(c *fiber.Ctx) error {
 	}
 	log.Printf("[AUTH] New session created: %s... (expires: %d)", sessionIDPrefix(sessionID), expiresAt.Unix())
 
-	// Set cookie
 	c.Cookie(&fiber.Cookie{
 		Name:     SessionCookieName,
 		Value:    sessionID,
@@ -192,8 +227,7 @@ func Login(c *fiber.Ctx) error {
 		SameSite: "Lax",
 		Path:     "/",
 	})
-
-	return c.Redirect("/")
+	return nil
 }
 
 // Logout handles logout
@@ -229,6 +263,10 @@ func redirectToLogin(c *fiber.Ctx) error {
 	if c.Get("HX-Request") == "true" {
 		c.Set("HX-Redirect", "/login")
 		return c.SendStatus(401)
+	}
+	// Someone connecting an application comes back to its consent page.
+	if c.Method() == fiber.MethodGet && c.Path() == "/oauth/authorize" {
+		return c.Redirect("/login?next=" + url.QueryEscape(c.OriginalURL()))
 	}
 	return c.Redirect("/login")
 }
@@ -326,6 +364,9 @@ func crossOriginRequest(c *fiber.Ctx) bool {
 		host = string(c.Context().Host())
 	}
 	forwardedHost := c.Get(fiber.HeaderXForwardedHost)
+	if !forwardedHeadersTrusted(c) {
+		forwardedHost = ""
+	}
 	firstForwardedHost, _, _ := strings.Cut(forwardedHost, ",")
 	if parsed, err := url.Parse(origin); err == nil && parsed.Host != "" &&
 		(strings.EqualFold(parsed.Host, host) || strings.EqualFold(parsed.Host, strings.TrimSpace(firstForwardedHost))) {
