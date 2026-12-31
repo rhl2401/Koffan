@@ -13,6 +13,7 @@ import (
 	"shopping-list/db"
 	"shopping-list/handlers"
 	"shopping-list/i18n"
+	"shopping-list/mcpserver"
 	"shopping-list/oidc"
 	"shopping-list/webhook"
 	"strconv"
@@ -287,6 +288,7 @@ func main() {
 	// MCP endpoint and OAuth (before middleware: bearer tokens and client
 	// credentials, not sessions). Nothing is registered unless MCP_ENABLED.
 	if handlers.MCPEnabled() {
+		app.All(handlers.MCPPath, mcpserver.Handler(handlers.AppVersion))
 		app.All("/.well-known/oauth-protected-resource", handlers.CORSOnly(handlers.ProtectedResourceMetadata))
 		app.All("/.well-known/oauth-protected-resource"+handlers.MCPPath, handlers.CORSOnly(handlers.ProtectedResourceMetadata))
 		if handlers.MCPOAuthEnabled() {
