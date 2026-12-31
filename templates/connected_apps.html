@@ -1,0 +1,65 @@
+{{define "connected_apps"}}
+<div x-data="{ copied: false }" class="min-h-screen bg-stone-50 dark:bg-stone-900 pb-20">
+    <header class="sticky top-0 z-30 bg-stone-50 dark:bg-stone-900 pt-3">
+        <div class="container mx-auto max-w-2xl px-4">
+            <div class="flex items-center justify-between h-14 mb-2">
+                <a href="/" class="hover:opacity-80 transition-opacity">
+                    <img src="/static/koffan-logo.webp" alt="Koffan Logo" class="app-logo-home">
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto max-w-2xl px-4 space-y-6">
+        <div>
+            <a href="/" class="inline-flex items-center gap-1 -ml-1 mb-3 pr-2 py-1 text-sm text-stone-400 dark:text-stone-500 hover:text-pink-500 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                <span x-text="t('nav.back_to_lists')"></span>
+            </a>
+            <h1 class="text-xl font-semibold text-stone-800 dark:text-stone-100" x-text="t('oauth.connected_apps')"></h1>
+            <p class="mt-1 text-sm text-stone-500 dark:text-stone-400" x-text="t('oauth.connected_apps_hint')"></p>
+        </div>
+
+        {{if eq .Notice "revoked"}}
+        <div class="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 px-4 py-3 rounded-xl text-sm" x-text="t('oauth.revoked')"></div>
+        {{end}}
+
+        <section class="bg-white dark:bg-stone-800 rounded-2xl border border-stone-200 dark:border-stone-700 p-5 space-y-3">
+            <h2 class="text-sm font-medium text-stone-700 dark:text-stone-200" x-text="t('oauth.mcp_url_label')"></h2>
+            <div class="flex items-center gap-2">
+                <code id="mcp-url" class="flex-1 min-w-0 truncate rounded-lg bg-stone-100 dark:bg-stone-700 px-3 py-2 text-sm text-stone-700 dark:text-stone-100">{{.MCPURL}}</code>
+                <button type="button" @click="navigator.clipboard.writeText(document.getElementById('mcp-url').textContent); copied = true; setTimeout(() => copied = false, 2000)"
+                    class="px-3 py-2 rounded-lg text-sm border border-stone-200 dark:border-stone-600 text-stone-600 dark:text-stone-300 hover:border-pink-300 hover:text-pink-500 transition-colors flex-shrink-0"
+                    x-text="copied ? t('oauth.copied') : t('oauth.copy')"></button>
+            </div>
+            <p class="text-xs text-stone-400 dark:text-stone-500" x-text="t('oauth.mcp_url_hint')"></p>
+        </section>
+
+        {{if .OAuthEnabled}}
+        <section class="space-y-3">
+            {{if .Apps}}
+            {{range .Apps}}
+            <div class="bg-white dark:bg-stone-800 rounded-2xl border border-stone-200 dark:border-stone-700 p-5 flex items-center gap-4" data-app-id="{{.ID}}">
+                <div class="min-w-0 flex-1">
+                    <p class="font-medium text-stone-800 dark:text-stone-100 truncate">{{.Name}}</p>
+                    {{if .Workspace}}<p class="text-xs text-stone-500 dark:text-stone-400 truncate">{{.Workspace}}</p>{{end}}
+                    <p class="text-xs text-stone-400 dark:text-stone-500">
+                        <span data-date="{{.ApprovedAt}}" x-text="t('oauth.approved_at', {date: $el.dataset.date})"></span>
+                        ·
+                        {{if .LastUsedAt}}<span data-date="{{.LastUsedAt}}" x-text="t('oauth.last_used', {date: $el.dataset.date})"></span>{{else}}<span x-text="t('oauth.never_used')"></span>{{end}}
+                    </p>
+                </div>
+                <form method="POST" action="/connected-apps/{{.ID}}/revoke" data-name="{{.Name}}"
+                      @submit="if (!confirm(t('oauth.revoke_confirm', {client: $el.dataset.name}))) $event.preventDefault()">
+                    <button type="submit" class="px-3.5 py-2 rounded-xl text-sm text-red-500 border border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors" x-text="t('oauth.revoke')"></button>
+                </form>
+            </div>
+            {{end}}
+            {{else}}
+            <p class="text-sm text-stone-400 dark:text-stone-500 text-center py-8" x-text="t('oauth.no_apps')"></p>
+            {{end}}
+        </section>
+        {{end}}
+    </main>
+</div>
+{{end}}

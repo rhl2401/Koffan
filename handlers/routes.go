@@ -119,6 +119,11 @@ func RegisterRoutes(app *fiber.App) {
 	app.Post("/account/sso/pending/discard", RequireMultiUser, AccountSSOPendingDiscard)
 	app.Post("/admin/users/:id/sso/unlink", RequireMultiUser, RequireAdmin, AdminSSOUnlink)
 
+	// OAuth consent and connected apps (only with MCP_ENABLED)
+	app.Get("/oauth/authorize", OAuthAuthorize)
+	app.Post("/oauth/authorize", OAuthAuthorizeDecision)
+	app.Get("/connected-apps", GetConnectedAppsPage)
+	app.Post("/connected-apps/:id/revoke", RevokeConnectedApp)
 
 	// Database management
 	app.Get("/api/database/csrf-token", GenerateCSRFToken)

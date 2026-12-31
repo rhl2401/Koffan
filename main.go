@@ -102,6 +102,9 @@ func main() {
 		log.Printf("Trusted proxies: %s; client addresses are read from %s on requests they forward", os.Getenv(handlers.EnvTrustedProxies), "the forwarding header")
 	}
 
+	// MCP endpoint and its OAuth authorization server.
+	handlers.LogMCPConfiguration()
+
 	if v := os.Getenv("API_WORKSPACE_ID"); v != "" {
 		if !handlers.MultiUser() {
 			log.Println("API_WORKSPACE_ID is ignored unless MULTI_USER=true")
@@ -114,6 +117,12 @@ func main() {
 
 	// Clean expired sessions on startup
 	db.CleanExpiredSessions()
+	db.CleanExpiredOAuth()
+	go func() {
+		for range time.Tick(time.Hour) {
+			db.CleanExpiredOAuth()
+		}
+	}()
 
 	// Initialize login rate limiter
 	handlers.InitLoginRateLimiter()
@@ -274,6 +283,19 @@ func main() {
 	// Single sign-on (before middleware; only answers when configured)
 	app.Get(handlers.OIDCStartPath, handlers.OIDCStart)
 	app.Get(handlers.OIDCCallbackPath, handlers.OIDCCallback)
+
+	// MCP endpoint and OAuth (before middleware: bearer tokens and client
+	// credentials, not sessions). Nothing is registered unless MCP_ENABLED.
+	if handlers.MCPEnabled() {
+		app.All("/.well-known/oauth-protected-resource", handlers.CORSOnly(handlers.ProtectedResourceMetadata))
+		app.All("/.well-known/oauth-protected-resource"+handlers.MCPPath, handlers.CORSOnly(handlers.ProtectedResourceMetadata))
+		if handlers.MCPOAuthEnabled() {
+			app.All("/.well-known/oauth-authorization-server", handlers.CORSOnly(handlers.AuthorizationServerMetadata))
+			app.All("/oauth/register", handlers.CORSOnly(handlers.OAuthRegister))
+			app.All("/oauth/token", handlers.CORSOnly(handlers.OAuthToken))
+			app.All("/oauth/revoke", handlers.CORSOnly(handlers.OAuthRevoke))
+		}
+	}
 
 	// i18n API (before auth middleware - needed for login page)
 	app.Get("/locales", handlers.GetLocales)

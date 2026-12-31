@@ -213,6 +213,9 @@ func runMigrations() {
 
 	// Migration: single sign-on identity links
 	migrateOIDC()
+
+	// Migration: OAuth clients, approvals and tokens for the MCP endpoint
+	migrateOAuth()
 }
 
 func migrateToMultipleLists() {

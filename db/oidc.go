@@ -216,8 +216,8 @@ func UnlinkOIDCIdentity(userID int64, issuer, subject string) (bool, error) {
 
 // MergeSSOAccount folds an account that only signs in through single sign-on
 // (no password) into another account, after the person proved they control
-// both: its sign-ins, workspace memberships (keeping the stronger role)
-// and administrator flag move over, and it is deleted.
+// both: its sign-ins, workspace memberships (keeping the stronger role),
+// connected apps and administrator flag move over, and it is deleted.
 func MergeSSOAccount(fromID, intoID int64) error {
 	if fromID == intoID {
 		return nil
@@ -271,6 +271,7 @@ func MergeSSOAccount(fromID, intoID int64) error {
 	}
 	for _, stmt := range []string{
 		`UPDATE oidc_identities SET user_id = ? WHERE user_id = ?`,
+		`UPDATE oauth_grants SET user_id = ? WHERE user_id = ?`,
 	} {
 		if _, err := tx.Exec(stmt, intoID, fromID); err != nil {
 			return err
