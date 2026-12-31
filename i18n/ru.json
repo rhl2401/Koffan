@@ -222,6 +222,8 @@
     "theme_light": "Светлая",
     "theme_dark": "Темная",
     "theme_system": "Авто",
+    "compact_mode": "Компактный режим",
+    "compact_mode_desc": "Меньше отступов, заметки отображаются в той же строке, что и название",
     "new_item_position": "Положение новых товаров",
     "position_top": "Вверху",
     "position_bottom": "Внизу",

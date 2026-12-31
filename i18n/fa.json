@@ -84,6 +84,8 @@
     "theme_light": "روشن",
     "theme_dark": "تیره",
     "theme_system": "سیستم",
+    "compact_mode": "حالت فشرده",
+    "compact_mode_desc": "فاصله‌گذاری کمتر، یادداشت‌ها در همان خط نام نمایش داده می‌شوند",
     "new_item_position": "جایگاه موارد جدید",
     "position_top": "بالا",
     "position_bottom": "پایین",

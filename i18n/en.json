@@ -84,6 +84,8 @@
     "theme_light": "Light",
     "theme_dark": "Dark",
     "theme_system": "System",
+    "compact_mode": "Compact mode",
+    "compact_mode_desc": "Tighter spacing, with notes shown on the same line as the name",
     "new_item_position": "New item position",
     "position_top": "Top",
     "position_bottom": "Bottom",

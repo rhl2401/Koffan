@@ -84,6 +84,8 @@
     "theme_light": "Svetlá",
     "theme_dark": "Tmavá",
     "theme_system": "Systém",
+    "compact_mode": "Kompaktný režim",
+    "compact_mode_desc": "Menšie rozostupy, poznámky sa zobrazujú na rovnakom riadku ako názov",
     "new_item_position": "Umiestnenie nových položiek",
     "position_top": "Hore",
     "position_bottom": "Dole",
