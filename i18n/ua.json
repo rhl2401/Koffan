@@ -84,6 +84,8 @@
     "theme_light": "Світла",
     "theme_dark": "Темна",
     "theme_system": "Системна",
+    "compact_mode": "Компактний режим",
+    "compact_mode_desc": "Менші відступи, нотатки відображаються в одному рядку з назвою",
     "new_item_position": "Положення нових товарів",
     "position_top": "Угорі",
     "position_bottom": "Унизу",

@@ -84,6 +84,8 @@
     "theme_light": "Lys",
     "theme_dark": "Mørk",
     "theme_system": "System",
+    "compact_mode": "Kompakt modus",
+    "compact_mode_desc": "Mindre avstand, notater vises på samme linje som navnet",
     "new_item_position": "Plassering av nye varer",
     "position_top": "Øverst",
     "position_bottom": "Nederst",

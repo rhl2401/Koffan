@@ -84,6 +84,8 @@
     "theme_light": "Φωτεινό",
     "theme_dark": "Σκούρο",
     "theme_system": "Σύστημα",
+    "compact_mode": "Συμπαγής λειτουργία",
+    "compact_mode_desc": "Μικρότερα περιθώρια, οι σημειώσεις εμφανίζονται στην ίδια γραμμή με το όνομα",
     "new_item_position": "Θέση νέων στοιχείων",
     "position_top": "Πάνω",
     "position_bottom": "Κάτω",

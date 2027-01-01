@@ -84,6 +84,8 @@
     "theme_light": "Claro",
     "theme_dark": "Oscuro",
     "theme_system": "Sistema",
+    "compact_mode": "Modo compacto",
+    "compact_mode_desc": "Espaciado más reducido, las notas aparecen en la misma línea que el nombre",
     "new_item_position": "Posición de los nuevos artículos",
     "position_top": "Arriba",
     "position_bottom": "Abajo",
