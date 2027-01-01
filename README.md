@@ -221,6 +221,8 @@ docker compose -f docker-compose.local.yaml up -d
 | `LOGIN_MAX_ATTEMPTS` | `5` | Max failed login attempts before lockout; set to `0` to disable login rate limiting |
 | `LOGIN_WINDOW_MINUTES` | `15` | Time window for counting attempts |
 | `LOGIN_LOCKOUT_MINUTES` | `30` | Lockout duration after exceeding limit |
+| `TRUSTED_PROXIES` | *(none)* | Comma-separated addresses or CIDR ranges of your reverse proxies (`private` = loopback and private ranges). Requests from them may name the real client in `X-Forwarded-For`, so rate limits work per person ([details](#behind-a-reverse-proxy)) |
+| `TRUSTED_PROXY_HEADER` | `X-Forwarded-For` | Header the trusted proxies put the client address in, e.g. `CF-Connecting-IP` behind Cloudflare |
 | `API_TOKEN` | *(disabled)* | Enable REST API with this token ([docs](https://github.com/PanSalut/Koffan/wiki/REST-API)) |
 | `MULTI_USER` | `false` | Set to exactly `true` to enable accounts and workspaces ([see below](#accounts-and-workspaces-optional)); ignored when `DISABLE_AUTH=true` |
 | `ADMIN_USER` | `admin` | With `MULTI_USER`: username of the first administrator, created on the first start with accounts enabled, using `APP_PASSWORD` |
@@ -271,7 +273,8 @@ ADMIN_USER=admin
 
 #### Behind a reverse proxy
 
-- Login rate limiting counts attempts per client IP, and Koffan does not read forwarded IP headers. Behind a reverse proxy all accounts therefore share one limit, and one person's wrong passwords can lock everyone out for `LOGIN_LOCKOUT_MINUTES`. Set `LOGIN_MAX_ATTEMPTS=0` and limit login attempts at the proxy instead (see [Login Rate Limiting](#login-rate-limiting)).
+- Login rate limiting counts attempts per client IP. Behind a reverse proxy every request comes from the proxy's address, so everyone shares one limit and one person's wrong passwords can lock everyone out for `LOGIN_LOCKOUT_MINUTES`. Set `TRUSTED_PROXIES` to your proxy's address (or `private` when it runs on the same host or Docker network): requests from it may then name the real client in `X-Forwarded-For`. Koffan reads that header from the right and skips your proxies, so a client cannot make up an address by sending the header itself, and requests that do not come from a trusted proxy are taken at face value. Behind Cloudflare, also set `TRUSTED_PROXY_HEADER=CF-Connecting-IP`. Alternatively, set `LOGIN_MAX_ATTEMPTS=0` and limit login attempts at the proxy (see [Login Rate Limiting](#login-rate-limiting)).
+- With `TRUSTED_PROXIES` set, `X-Forwarded-Proto` and `X-Forwarded-Host` are also only believed from those proxies.
 - With accounts, Koffan refuses changes and live updates requested by pages from other origins. Over HTTPS the browser reports where a request comes from. Over plain HTTP, Koffan compares the request's `Origin` with its `Host`, so a proxy serving Koffan over plain HTTP must pass the original `Host` header or set `X-Forwarded-Host`. Caddy and Traefik do this by default; with nginx add `proxy_set_header Host $host;`.
 
 #### Forgotten administrator password

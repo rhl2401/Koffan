@@ -396,7 +396,7 @@ func DeleteUserAccount(c *fiber.Ctx) error {
 // used to lock the owner out, and wrong guesses count against the login limit.
 func ChangeOwnPassword(c *fiber.Ctx) error {
 	user := CurrentUser(c)
-	ip := c.IP()
+	ip := ClientIP(c)
 	if loginLimiter != nil {
 		if blocked, _ := loginLimiter.IsBlocked(ip); blocked {
 			return workspaceRedirect(c, "rate_limited")
