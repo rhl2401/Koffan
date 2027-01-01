@@ -106,6 +106,7 @@
         {{end}}
 
         <form action="/login" method="POST">
+            {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
             {{if .MultiUser}}
             <div class="mb-4">
                 <label for="username" class="block text-stone-600 dark:text-stone-400 text-sm font-medium mb-2" x-text="t('login.username')">
@@ -147,6 +148,7 @@
         </form>
         {{if .OIDC}}
         <form action="/auth/oidc/start" method="POST" class="mt-4">
+            {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
             <button type="submit"
                 class="w-full border border-stone-200 dark:border-stone-600 rounded-lg px-4 py-3 text-sm font-medium hover:border-pink-400 focus:outline-none focus:ring-2 focus:ring-pink-400"
                 x-text="t('oidc.sign_in')">

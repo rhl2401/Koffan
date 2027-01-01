@@ -212,6 +212,9 @@ func runMigrations() {
 	migrateWorkspaces()
 
 	migrateOIDC()
+
+	// Migration: OAuth clients, approvals and tokens for the MCP endpoint
+	migrateOAuth()
 }
 
 func migrateToMultipleLists() {

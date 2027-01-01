@@ -143,3 +143,10 @@ test('navigation timeout remains active when headers arrive but the document bod
     assert.equal(cleared, true);
     assert.equal(await entries.get('http://localhost:3000/lists/1').text(), 'complete saved list', 'partial document must not poison the offline cache');
 });
+
+test('OAuth consent and connected apps bypass the service worker', () => {
+    const { dispatch, entries } = loadWorker();
+    entries.set('/', new Response('Home overview'));
+    assert.equal(dispatch('/oauth/authorize?client_id=example&state=example', 'navigate'), undefined);
+    assert.equal(dispatch('/connected-apps', 'navigate'), undefined);
+});

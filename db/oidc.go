@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"strings"
 )
 
 var ErrOIDCLinkUnavailable = errors.New("OIDC identity cannot be linked")
@@ -29,11 +30,17 @@ func migrateOIDC() {
 	if err != nil {
 		log.Fatal("OIDC migration failed: ", err)
 	}
+	// Where to send the browser after signing in (a consent page, say).
+	if _, err := DB.Exec(`ALTER TABLE oidc_flows ADD COLUMN return_to TEXT NOT NULL DEFAULT ''`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		log.Fatal("OIDC migration failed: ", err)
+	}
 }
 
 type OIDCFlow struct {
 	State, Browser, Nonce, Verifier string
 	SessionID                       string // Set only when linking an existing account.
+	ReturnTo                        string // Local path to open after signing in, or "".
 	ExpiresAt                       int64
 }
 
@@ -46,8 +53,8 @@ func StoreOIDCFlow(flow OIDCFlow, now int64) error {
 	if _, err := tx.Exec(`DELETE FROM oidc_flows WHERE expires_at <= ?`, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO oidc_flows (state, browser, nonce, verifier, session_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		flow.State, flow.Browser, flow.Nonce, flow.Verifier, flow.SessionID, flow.ExpiresAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO oidc_flows (state, browser, nonce, verifier, session_id, return_to, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		flow.State, flow.Browser, flow.Nonce, flow.Verifier, flow.SessionID, flow.ReturnTo, flow.ExpiresAt); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -56,8 +63,8 @@ func StoreOIDCFlow(flow OIDCFlow, now int64) error {
 func ConsumeOIDCFlow(state, browser string, now int64) (OIDCFlow, error) {
 	var flow OIDCFlow
 	err := DB.QueryRow(`DELETE FROM oidc_flows WHERE state = ? AND browser = ? AND expires_at > ?
-		RETURNING nonce, verifier, session_id`, state, browser, now).
-		Scan(&flow.Nonce, &flow.Verifier, &flow.SessionID)
+		RETURNING nonce, verifier, session_id, return_to`, state, browser, now).
+		Scan(&flow.Nonce, &flow.Verifier, &flow.SessionID, &flow.ReturnTo)
 	return flow, err
 }
 

@@ -281,6 +281,16 @@
             </div>
         </section>
 
+        {{if .MCPEnabled}}
+        <!-- Connected apps (MCP) -->
+        <section>
+            <a href="/connected-apps" class="flex items-center justify-between gap-3 px-5 py-4 bg-white dark:bg-stone-800 rounded-2xl border border-stone-200 dark:border-stone-700 text-sm text-stone-600 dark:text-stone-300 hover:text-pink-500 transition-colors">
+                <span x-text="t('oauth.connected_apps')"></span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+            </a>
+        </section>
+        {{end}}
+
         {{if .User.IsAdmin}}
         <!-- Administration: only administrators -->
         <section class="pt-8 border-t border-stone-200 dark:border-stone-800 space-y-5">

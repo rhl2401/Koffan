@@ -1,0 +1,105 @@
+{{define "oauth_consent"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title id="page-title">Koffan</title>
+    <script>
+        (function() {
+            const stored = localStorage.getItem('theme');
+            const dark = stored === 'dark' || (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            if (dark) document.documentElement.classList.add('dark');
+        })();
+    </script>
+    <script defer src="{{asset "alpine.min.js"}}"></script>
+    <script>
+        window.translations = {{.Translations}};
+        window.pageLang = {{.PageLang | toJSON}};
+        (function() {
+            const stored = localStorage.getItem('language');
+            window.currentLang = stored && window.translations[stored] ? stored : window.pageLang;
+            document.documentElement.lang = window.currentLang;
+        })();
+        function t(key, params) {
+            let value = window.translations[window.currentLang];
+            for (const k of key.split('.')) {
+                if (value && typeof value === 'object' && k in value) { value = value[k]; } else { return key; }
+            }
+            if (typeof value !== 'string') return key;
+            return params ? value.replace(/\{\{(\w+)\}\}/g, (m, p) => params[p] !== undefined ? params[p] : m) : value;
+        }
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('page-title').textContent = t('oauth.page_title');
+        });
+    </script>
+    <link rel="stylesheet" href="{{asset "app.css"}}">
+</head>
+<body class="bg-stone-50 dark:bg-stone-900 min-h-screen flex items-center justify-center px-4 py-8 transition-colors duration-200" x-data>
+    <main class="bg-white dark:bg-stone-800 p-8 rounded-2xl border border-stone-200 dark:border-stone-700 shadow-sm w-full max-w-md">
+        <div class="text-center mb-6">
+            <img src="/static/koffan-logo.webp" alt="Koffan" class="h-14 mx-auto">
+        </div>
+        {{if .PageError}}
+        <h1 class="text-lg font-semibold text-stone-800 dark:text-stone-100 mb-3" x-text="t('oauth.error_title')"></h1>
+        <p class="text-sm text-stone-600 dark:text-stone-300" data-page-error="{{.PageError}}" x-text="t('oauth.error_{{.PageError}}')"></p>
+        <a href="/" class="mt-6 block text-center text-sm text-pink-500 hover:text-pink-600" x-text="t('nav.back_to_lists')"></a>
+        {{else}}
+        <h1 class="text-lg font-semibold text-stone-800 dark:text-stone-100 mb-2 break-words" data-client="{{.Client}}"
+            x-text="t('oauth.consent_title', {client: $el.dataset.client})"></h1>
+        {{if .ClientHost}}
+        <p class="text-xs text-stone-400 dark:text-stone-500 mb-4" data-host="{{.ClientHost}}" x-text="t('oauth.consent_verified_host', {host: $el.dataset.host})"></p>
+        {{else}}
+        <p class="text-xs text-stone-400 dark:text-stone-500 mb-4" data-unverified data-client="{{.Client}}" x-text="t('oauth.consent_unverified', {client: $el.dataset.client})"></p>
+        {{end}}
+        <p class="text-sm text-stone-600 dark:text-stone-300 mb-4" x-text="t('oauth.consent_access')"></p>
+
+        <form method="POST" action="/oauth/authorize" class="space-y-5">
+            <input type="hidden" name="client_id" value="{{.ClientID}}">
+            <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
+            <input type="hidden" name="state" value="{{.State}}">
+            <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
+            <input type="hidden" name="code_challenge_method" value="S256">
+            <input type="hidden" name="response_type" value="code">
+            <input type="hidden" name="resource" value="{{.Resource}}">
+            <input type="hidden" name="consent" value="{{.Consent}}">
+
+            {{if .MultiUser}}
+            <div>
+                <label for="workspace" class="block text-sm font-medium text-stone-600 dark:text-stone-400 mb-2" x-text="t('oauth.consent_workspace')"></label>
+                <select id="workspace" name="workspace_id"
+                    class="w-full border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-stone-700 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-pink-400">
+                    {{range .Workspaces}}
+                    <option value="{{.ID}}" {{if eq .ID $.Current}}selected{{end}}>{{.Icon}} {{.Name}}</option>
+                    {{end}}
+                </select>
+                {{if .User}}
+                <p class="mt-2 text-xs text-stone-400 dark:text-stone-500" data-name="{{.User.DisplayName}}" x-text="t('oauth.consent_signed_in_as', {name: $el.dataset.name})"></p>
+                {{end}}
+            </div>
+            {{end}}
+            {{if .ProxyUser}}
+            <p class="text-xs text-stone-400 dark:text-stone-500" data-name="{{.ProxyUser}}" x-text="t('oauth.consent_signed_in_as', {name: $el.dataset.name})"></p>
+            {{end}}
+
+            <div class="rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                <p data-client="{{.Client}}" x-text="t('oauth.consent_warning', {client: $el.dataset.client})"></p>
+                <p class="break-all" data-host="{{.RedirectHost}}" x-text="t('oauth.consent_redirect', {host: $el.dataset.host})"></p>
+            </div>
+
+            <div class="flex gap-3">
+                <button type="submit" name="decision" value="deny"
+                    class="flex-1 px-4 py-3 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-600 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+                    x-text="t('oauth.consent_deny')"></button>
+                <button type="submit" name="decision" value="allow"
+                    class="flex-1 px-4 py-3 rounded-xl text-sm font-medium bg-pink-400 hover:bg-pink-500 text-white transition-colors"
+                    x-text="t('oauth.consent_allow')"></button>
+            </div>
+            <p class="text-xs text-center text-stone-400 dark:text-stone-500" x-text="t('oauth.consent_revoke_hint')"></p>
+        </form>
+        {{end}}
+    </main>
+</body>
+</html>
+{{end}}

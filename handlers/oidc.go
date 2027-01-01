@@ -160,7 +160,7 @@ func (s *OIDCLogin) beginLogin(c *fiber.Ctx) error {
 	if crossOriginRequest(c) {
 		return sendError(c, fiber.StatusForbidden, "error.forbidden")
 	}
-	return s.begin(c, "")
+	return s.begin(c, "", safeNext(c.FormValue("next")))
 }
 
 func (s *OIDCLogin) link(c *fiber.Ctx) error {
@@ -168,10 +168,10 @@ func (s *OIDCLogin) link(c *fiber.Ctx) error {
 	if code := confirmCurrentPassword(c, CurrentUser(c).ID); code != "" {
 		return workspaceRedirect(c, code)
 	}
-	return s.begin(c, c.Cookies(SessionCookieName))
+	return s.begin(c, c.Cookies(SessionCookieName), "")
 }
 
-func (s *OIDCLogin) begin(c *fiber.Ctx, sessionID string) error {
+func (s *OIDCLogin) begin(c *fiber.Ctx, sessionID, returnTo string) error {
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(c.UserContext(), s.client), oidcTimeout)
 	defer cancel()
 	linking := sessionID != ""
@@ -183,7 +183,7 @@ func (s *OIDCLogin) begin(c *fiber.Ctx, sessionID string) error {
 	expiry := now.Add(oidcFlowLifetime)
 	flow := db.OIDCFlow{
 		State: rand.Text(), Browser: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier(),
-		SessionID: sessionID, ExpiresAt: expiry.Unix(),
+		SessionID: sessionID, ReturnTo: returnTo, ExpiresAt: expiry.Unix(),
 	}
 	if err := db.StoreOIDCFlow(flow, now.Unix()); err != nil {
 		return oidcFailure(c, linking, "could not store login transaction")
@@ -282,7 +282,7 @@ func (s *OIDCLogin) callback(c *fiber.Ctx) error {
 	if err != nil {
 		return oidcFailure(c, false, "could not create local session")
 	}
-	return finishLogin(c, sessionID, expiresAt, true)
+	return finishLogin(c, sessionID, expiresAt, true, flow.ReturnTo)
 }
 
 func (claims oidcClaims) profile() *db.OIDCProfile {

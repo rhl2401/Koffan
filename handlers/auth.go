@@ -116,9 +116,13 @@ func sessionIDPrefix(sessionID string) string {
 func (s *OIDCLogin) LoginPage(c *fiber.Ctx) error {
 	// Check if already logged in
 	sessionID := c.Cookies(SessionCookieName)
+	next := safeNext(c.Query("next"))
 	if sessionID != "" {
 		session, err := db.GetSession(sessionID)
 		if err == nil && session.ExpiresAt > time.Now().Unix() {
+			if next != "" {
+				return c.Redirect(next)
+			}
 			return c.Redirect("/")
 		}
 	}
@@ -126,6 +130,7 @@ func (s *OIDCLogin) LoginPage(c *fiber.Ctx) error {
 		"Error":     c.Query("error"),
 		"MultiUser": MultiUser(),
 		"OIDC":      s.enabled(),
+		"Next":      next,
 	}), "")
 }
 
@@ -137,6 +142,7 @@ func Login(c *fiber.Ctx) error {
 
 	ip := ClientIP(c)
 	password := c.FormValue("password")
+	next := safeNext(c.FormValue("next"))
 
 	// With MULTI_USER the credentials are a username and that user's password;
 	// otherwise the single shared APP_PASSWORD.
@@ -155,10 +161,10 @@ func Login(c *fiber.Ctx) error {
 		if loginLimiter != nil {
 			if loginLimiter.RecordAttempt(ip) {
 				// Limit exceeded, redirect with rate_limited error
-				return c.Redirect("/login?error=rate_limited")
+				return c.Redirect(loginErrorURL("rate_limited", next))
 			}
 		}
-		return c.Redirect("/login?error=1")
+		return c.Redirect(loginErrorURL("1", next))
 	}
 
 	// Successful login - reset attempts
@@ -184,10 +190,38 @@ func Login(c *fiber.Ctx) error {
 		log.Printf("[AUTH] Could not create session: %v", err)
 		return sendError(c, 500, "error.session_failed")
 	}
-	return finishLogin(c, sessionID, expiresAt, isSecureConnection(c))
+	return finishLogin(c, sessionID, expiresAt, isSecureConnection(c), next)
 }
 
-func finishLogin(c *fiber.Ctx, sessionID string, expiresAt time.Time, secure bool) error {
+// loginErrorURL sends a failed login back to the form, keeping the page the
+// person was on the way to.
+func loginErrorURL(code, next string) string {
+	target := "/login?error=" + url.QueryEscape(code)
+	if next != "" {
+		target += "&next=" + url.QueryEscape(next)
+	}
+	return target
+}
+
+// safeNext returns next when it is a path on this site, and "" otherwise, so
+// a crafted login link cannot send people elsewhere after they sign in.
+func safeNext(next string) string {
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return ""
+	}
+	if strings.ContainsAny(next, "\r\n\t") {
+		return ""
+	}
+	parsed, err := url.Parse(next)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil {
+		return ""
+	}
+	return next
+}
+
+// finishLogin sets the session cookie and sends the browser on: to next when
+// it is a path on this site (the OAuth consent page, say), otherwise home.
+func finishLogin(c *fiber.Ctx, sessionID string, expiresAt time.Time, secure bool, next string) error {
 	log.Printf("[AUTH] New session created: %s... (expires: %d)", sessionIDPrefix(sessionID), expiresAt.Unix())
 
 	// Set cookie
@@ -201,6 +235,9 @@ func finishLogin(c *fiber.Ctx, sessionID string, expiresAt time.Time, secure boo
 		Path:     "/",
 	})
 
+	if next = safeNext(next); next != "" {
+		return c.Redirect(next)
+	}
 	return c.Redirect("/")
 }
 
@@ -237,6 +274,10 @@ func redirectToLogin(c *fiber.Ctx) error {
 	if c.Get("HX-Request") == "true" {
 		c.Set("HX-Redirect", "/login")
 		return c.SendStatus(401)
+	}
+	// Someone connecting an application comes back to its consent page.
+	if c.Method() == fiber.MethodGet && c.Path() == "/oauth/authorize" {
+		return c.Redirect("/login?next=" + url.QueryEscape(c.OriginalURL()))
 	}
 	return c.Redirect("/login")
 }

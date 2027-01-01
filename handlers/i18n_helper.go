@@ -22,6 +22,7 @@ func withPageI18n(c *fiber.Ctx, data fiber.Map) fiber.Map {
 	data["Locales"] = i18n.AvailableLocales()
 	data["DefaultLang"] = i18n.GetDefaultLang()
 	addWorkspaceContext(c, data)
+	data["MCPEnabled"] = MCPEnabled()
 	return data
 }
 

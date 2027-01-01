@@ -307,3 +307,9 @@ func broadcast(workspaceID int64, eventType string, data interface{}) {
 func WebSocketUpgrade(c *websocket.Conn) error {
 	return nil
 }
+
+// BroadcastToWorkspace sends a live update to every browser showing the
+// workspace, for changes that do not come from a browser request (MCP).
+func BroadcastToWorkspace(workspaceID int64, eventType string, data interface{}) {
+	broadcast(workspaceID, eventType, data)
+}
