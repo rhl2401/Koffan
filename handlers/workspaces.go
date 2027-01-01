@@ -412,7 +412,7 @@ func ChangeOwnPassword(c *fiber.Ctx) error {
 }
 
 func confirmCurrentPassword(c *fiber.Ctx, userID int64) string {
-	ip := c.IP()
+	ip := ClientIP(c)
 	if loginLimiter != nil {
 		if blocked, _ := loginLimiter.IsBlocked(ip); blocked {
 			return "rate_limited"

@@ -83,6 +83,11 @@ func isAuthDisabled() bool {
 // isSecureConnection checks if the request came over HTTPS
 // Works both directly and behind reverse proxies
 func isSecureConnection(c *fiber.Ctx) bool {
+	// With TRUSTED_PROXIES only those proxies may say the original request
+	// was HTTPS; Fiber's Protocol() would believe anyone's headers.
+	if !forwardedHeadersTrusted(c) {
+		return c.Context().IsTLS()
+	}
 	// Check X-Forwarded-Proto header (set by reverse proxies)
 	if c.Get("X-Forwarded-Proto") == "https" {
 		return true
@@ -130,7 +135,7 @@ func Login(c *fiber.Ctx) error {
 		return sendError(c, fiber.StatusForbidden, "error.forbidden")
 	}
 
-	ip := c.IP()
+	ip := ClientIP(c)
 	password := c.FormValue("password")
 
 	// With MULTI_USER the credentials are a username and that user's password;
@@ -329,6 +334,9 @@ func crossOriginRequest(c *fiber.Ctx) bool {
 		host = string(c.Context().Host())
 	}
 	forwardedHost := c.Get(fiber.HeaderXForwardedHost)
+	if !forwardedHeadersTrusted(c) {
+		forwardedHost = ""
+	}
 	firstForwardedHost, _, _ := strings.Cut(forwardedHost, ",")
 	if parsed, err := url.Parse(origin); err == nil && parsed.Host != "" &&
 		(strings.EqualFold(parsed.Host, host) || strings.EqualFold(parsed.Host, strings.TrimSpace(firstForwardedHost))) {

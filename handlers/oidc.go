@@ -76,6 +76,8 @@ func NewOIDCLoginFromEnv() (*OIDCLogin, error) {
 		startLimit: limiter.New(limiter.Config{
 			Max:        20,
 			Expiration: oidcFlowLifetime,
+			// Per person behind a trusted reverse proxy, not per proxy.
+			KeyGenerator: ClientIP,
 			LimitReached: func(c *fiber.Ctx) error {
 				oidcResponseHeaders(c)
 				if c.Path() == oidcLinkPath {

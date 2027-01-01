@@ -164,7 +164,7 @@ func LoginRateLimitMiddleware(c *fiber.Ctx) error {
 		return c.Next()
 	}
 
-	ip := c.IP()
+	ip := ClientIP(c)
 
 	if blocked, remaining := loginLimiter.IsBlocked(ip); blocked {
 		minutes := int(remaining.Minutes())

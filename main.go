@@ -102,6 +102,10 @@ func main() {
 		}
 	}
 
+	if handlers.TrustedProxiesConfigured() {
+		log.Printf("Trusted proxies: %s; client addresses are read from the forwarding header on requests they forward", os.Getenv(handlers.EnvTrustedProxies))
+	}
+
 	// Clean expired sessions on startup
 	db.CleanExpiredSessions()
 
