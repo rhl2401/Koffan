@@ -459,3 +459,72 @@ func TestSSOEndpointConfigurationModes(t *testing.T) {
 		t.Fatalf("incomplete endpoints accepted: %#v", cfg)
 	}
 }
+
+// A public provider without allow-list neither creates nor links accounts:
+// someone who names themselves after an existing account at the provider
+// must not get that account (security review finding).
+func TestClosedProviderNeverLinksByUsername(t *testing.T) {
+	idp := newFakeIDP(t)
+	ssoEnv(t, idp)
+	t.Setenv(oidc.EnvAllowAnyUser, "false") // the fake provider counts as public
+	initTestDatabase(t)
+	bootstrapAdmin(t)
+	alice, _ := db.CreateUser("alice", "Alice", "correct horse battery", true)
+	app := ssoApp()
+
+	for _, claims := range []map[string]interface{}{
+		{"preferred_username": "alice"},
+		{"preferred_username": "ALICE"},
+		{"preferred_username": "attacker", "email": "alice", "email_verified": true},
+	} {
+		idp.set("sub-attacker", claims, nil)
+		r := ssoLogin(t, app, idp)
+		if r.location != "/login?error=oidc_link_pending" || cookieValue(r.header, SessionCookieName) != "" || db.UserHasOIDCIdentity(alice.ID, "") {
+			t.Fatalf("%v reached alice's account: %q", claims, r.location)
+		}
+	}
+}
+
+// At a public provider with an allow-list, allowed people still cannot take
+// over accounts by choosing a username there: only verified e-mail links.
+func TestPublicProviderLinksOnlyByVerifiedEmail(t *testing.T) {
+	idp := newFakeIDP(t)
+	ssoEnv(t, idp)
+	t.Setenv(oidc.EnvAllowAnyUser, "false")
+	t.Setenv(oidc.EnvAllowedEmails, "@example.com")
+	initTestDatabase(t)
+	bootstrapAdmin(t)
+	alice, _ := db.CreateUser("alice", "Alice", "correct horse battery", true)
+	bob, _ := db.CreateUser("bob@example.com", "Bob", "correct horse battery", false)
+	app := ssoApp()
+
+	idp.set("sub-mallory", map[string]interface{}{"preferred_username": "alice", "email": "mallory@example.com", "email_verified": true}, nil)
+	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID == alice.ID || db.UserHasOIDCIdentity(alice.ID, "") {
+		t.Fatal("an allowed user took over alice's account by username")
+	}
+	idp.set("sub-bob", map[string]interface{}{"preferred_username": "bobby", "email": "bob@example.com", "email_verified": true}, nil)
+	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID != bob.ID {
+		t.Fatalf("a verified e-mail did not link: %#v", s)
+	}
+}
+
+// An unverified e-mail never links, also when the username claim is the
+// e-mail address (OIDC_USERNAME_CLAIM=email).
+func TestUnverifiedEmailNeverLinksEvenAsUsername(t *testing.T) {
+	idp := newFakeIDP(t)
+	ssoEnv(t, idp)
+	t.Setenv(oidc.EnvUsernameClaim, "email")
+	initTestDatabase(t)
+	bootstrapAdmin(t)
+	carol, _ := db.CreateUser("carol@example.com", "Carol", "correct horse battery", false)
+	app := ssoApp()
+
+	idp.set("sub-evil", map[string]interface{}{"email": "carol@example.com"}, nil)
+	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID == carol.ID || db.UserHasOIDCIdentity(carol.ID, "") {
+		t.Fatal("an unverified e-mail claimed as username linked carol's account")
+	}
+	idp.set("sub-carol", map[string]interface{}{"email": "carol@example.com", "email_verified": true}, nil)
+	if s := sessionUser(t, ssoLogin(t, app, idp)); s.UserID != carol.ID {
+		t.Fatalf("verified e-mail did not link: %#v", s)
+	}
+}

@@ -268,7 +268,9 @@ func OIDCCallback(c *fiber.Ctx) error {
 		return c.Redirect(next)
 	}
 
-	user, err := resolveSSOUser(cfg, identity, cfg.AutoCreateUsers && !closed)
+	// A closed provider (public, no allow-list) neither creates nor links
+	// accounts: unknown people go through the confirmed pending link.
+	user, err := resolveSSOUser(cfg, identity, cfg.AutoCreateUsers && !closed, cfg.AutoLinkUsers && !closed)
 	if err != nil {
 		if errors.Is(err, errNoSSOAccount) {
 			log.Printf("[OIDC] no account for subject %q (username %q) and none is created automatically", identity.Subject, identity.Username)
@@ -461,21 +463,22 @@ func currentSession(c *fiber.Ctx) (*db.Session, error) {
 
 // resolveSSOUser finds the account for a verified identity:
 //  1. the account this subject signed in with before;
-//  2. otherwise, unless OIDC_AUTO_LINK_USERS=false, the account whose
-//     username matches the username claim or the verified e-mail address,
-//     which links an account an administrator created ahead of time, or an
-//     existing password account, to its identity;
-//  3. otherwise a new account, unless OIDC_AUTO_CREATE_USERS=false.
+//  2. otherwise, when allowLink (OIDC_AUTO_LINK_USERS, and not a public
+//     provider without allow-list), the account whose username matches the
+//     username claim or the verified e-mail address, which links an account
+//     an administrator created ahead of time, or an existing password
+//     account, to its identity (see ssoLinkCandidates for what counts);
+//  3. otherwise a new account, when allowCreate.
 //
 // On every login the display name follows the provider and, when
 // OIDC_ADMIN_GROUP is set, so does the administrator flag.
-func resolveSSOUser(cfg oidc.Config, identity *oidc.Identity, allowCreate bool) (*db.User, error) {
+func resolveSSOUser(cfg oidc.Config, identity *oidc.Identity, allowCreate, allowLink bool) (*db.User, error) {
 	user, err := db.UserByOIDCIdentity(identity.Issuer, identity.Subject)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if user == nil && cfg.AutoLinkUsers {
-		for _, candidate := range ssoLinkCandidates(identity) {
+	if user == nil && allowLink {
+		for _, candidate := range ssoLinkCandidates(cfg, identity) {
 			existing, err := db.GetUserByUsername(candidate)
 			if err == nil {
 				// Never take over an account that already belongs to
@@ -525,11 +528,23 @@ func ssoUsernameCandidates(identity *oidc.Identity) []string {
 }
 
 // ssoLinkCandidates is ssoUsernameCandidates for linking to an existing
-// account: an e-mail address only counts when the provider verified it.
-func ssoLinkCandidates(identity *oidc.Identity) []string {
+// account, where a match hands over that account, so only names the
+// provider vouches for count:
+//   - an e-mail address only when the provider marked it verified, also when
+//     the username claim is the e-mail address;
+//   - the username claim only at a provider you run yourself. At a public
+//     service (GitLab.com, Twitch, ...) people choose their own username, so
+//     anyone could name themselves after an existing account.
+func ssoLinkCandidates(cfg oidc.Config, identity *oidc.Identity) []string {
+	email := strings.TrimSpace(identity.Email)
+	usernameTrusted := !oidc.PublicProvider(identity.Issuer) && !cfg.AllowListRequiredFor(identity.Issuer) && !cfg.AllowListRequired()
 	var out []string
 	for _, candidate := range ssoUsernameCandidates(identity) {
-		if candidate == strings.TrimSpace(identity.Email) && candidate != strings.TrimSpace(identity.Username) && !identity.EmailVerified {
+		isEmail := email != "" && strings.EqualFold(candidate, email)
+		switch {
+		case isEmail && !identity.EmailVerified:
+			continue
+		case !isEmail && !usernameTrusted:
 			continue
 		}
 		out = append(out, candidate)
