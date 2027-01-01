@@ -372,9 +372,102 @@ With `MCP_ENABLED=true`, Koffan offers a [Model Context Protocol](https://modelc
 
 The tools: `list_lists`, `get_list`, `create_list`, `update_list`, `delete_list`, `reorder_lists`, `create_section`, `update_section`, `delete_section`, `reorder_sections`, `add_items`, `update_item`, `check_items`, `uncheck_items`, `delete_items`, `clear_bought`, `move_items` and `reorder_items`. `add_items` finds or creates sections by name and never adds an item twice: an item that is already on the list is left alone, and a bought one is put back on the list.
 
-**Connecting Claude.** Open *Settings → Connected apps* in Koffan to copy the MCP address (`https://your-koffan/mcp`). In Claude add it as a custom connector (*Settings → Connectors → Add custom connector*). Claude then opens Koffan in your browser: sign in as usual (password or single sign-on), choose the workspace when you have several, and allow access. Other MCP clients that support OAuth work the same way; with Claude Code, run `claude mcp add --transport http koffan https://your-koffan/mcp` and sign in from `/mcp`.
+#### Setting up the MCP server
 
-**Koffan must be reachable.** Connectors you add in Claude on the web, on the desktop or on your phone are connected from Anthropic's servers, not from your device. For those, Koffan has to be reachable from the internet over HTTPS (for example behind a reverse proxy with a certificate, or a tunnel). A Koffan that is only reachable on your home network cannot be used by them. Clients that run on your own computer, such as Claude Code, connect directly and work with a Koffan on your network too. Set `PUBLIC_URL` to the address clients use.
+**1. What you need**
+
+- Koffan served over **HTTPS** at a stable address, normally behind a reverse proxy (Caddy, Traefik, nginx/SWAG, ...) with a certificate.
+- For Claude on the web, the desktop app or a phone: that address must be **reachable from the internet**. Those connectors are connected from Anthropic's servers, not from your device, so a Koffan that only exists on your home network cannot be used by them. Clients that run on your own computer, such as Claude Code, connect directly and also work with a Koffan on your network.
+- Nothing else: Koffan is its own sign-in server for MCP clients (OAuth 2.1). People sign in to connect an app the same way they sign in to Koffan, with a password or single sign-on.
+
+**2. Settings**
+
+```bash
+MCP_ENABLED=true
+PUBLIC_URL=https://koffan.example.com      # the address clients use; required behind a proxy
+TRUSTED_PROXIES=private                    # or your proxy's address; makes rate limits work per person
+# Optional, recommended for an instance on the internet (see "Phishing" below):
+# MCP_OAUTH_REDIRECT_ALLOWLIST=https://claude.ai/,http://127.0.0.1,http://localhost
+```
+
+In Docker Compose, next to your existing settings:
+
+```yaml
+services:
+  koffan:
+    image: ghcr.io/pansalut/koffan:latest
+    environment:
+      - MCP_ENABLED=true
+      - PUBLIC_URL=https://koffan.example.com
+      - TRUSTED_PROXIES=private
+```
+
+Restart Koffan and look for `MCP endpoint enabled at https://koffan.example.com/mcp, sign-in: OAuth` in the log. If the address in that line is wrong, fix `PUBLIC_URL`: clients are sent to it to sign in, and tokens are only valid for it.
+
+**3. Reverse proxy**
+
+The MCP endpoint needs nothing special: plain request and response, no WebSockets, normal body sizes. Two things matter:
+
+- **No forward authentication in front of these paths.** MCP clients call them with tokens, not with a browser session, so Authelia, Authentik, tinyauth or similar must let them through: `/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/token` and `/oauth/revoke`. The rest of Koffan (including the consent page `/oauth/authorize`) can stay behind it; see "With `DISABLE_AUTH`" below.
+- **No country blocking that locks out the client.** Claude's connectors come from Anthropic's servers in the United States. If your proxy or firewall only admits some countries, allow the US for Koffan's host, or the connection fails with "Couldn't reach the server" and nothing shows up in Koffan's log.
+
+An nginx server block (SWAG layout; other proxies need the same: pass everything to Koffan with the original `Host` and `X-Forwarded-*` headers):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name koffan.example.com;
+    include /config/nginx/ssl.conf;
+    client_max_body_size 8m;
+
+    # Only if you block countries elsewhere: also admit the US for this host.
+    # set $koffan_allowed no;
+    # if ($geoip2_data_country_iso_code ~ ^(DK|US)$) { set $koffan_allowed yes; }
+    # if ($koffan_allowed = no) { return 404; }
+
+    location / {
+        include /config/nginx/proxy.conf;      # Host, X-Forwarded-For/-Proto, Upgrade
+        include /config/nginx/resolver.conf;
+        set $upstream_app koffan;
+        proxy_pass http://$upstream_app:8080;
+    }
+}
+```
+
+**4. DNS and a check from outside**
+
+Point the host name at the machine running the proxy (with Cloudflare: "DNS only" works; the orange-cloud proxy works too as long as it does not challenge API requests). Then check from a machine outside your network (a phone on mobile data, a VPS; not from home, where the request may never leave your router):
+
+```bash
+curl https://koffan.example.com/.well-known/oauth-protected-resource/mcp
+# {"resource":"https://koffan.example.com/mcp","authorization_servers":["https://koffan.example.com"],...}
+curl -i -X POST https://koffan.example.com/mcp
+# HTTP/1.1 401 Unauthorized
+# Www-Authenticate: Bearer resource_metadata="https://koffan.example.com/.well-known/oauth-protected-resource/mcp", ...
+```
+
+Both addresses in the first answer must be your public HTTPS address. A `401` with that `Www-Authenticate` header is correct: it tells the client where to sign in.
+
+**5. Connecting Claude**
+
+1. In Koffan, *Settings → Connected apps* shows the MCP address to copy (`https://koffan.example.com/mcp`).
+2. In Claude, *Settings → Connectors → Add custom connector*: paste the address. If Claude asks how to sign in, choose **OAuth** and, as registration method, **DCR** (dynamic client registration). Leave client ID and client secret empty: Claude registers itself with Koffan.
+3. Claude opens Koffan in your browser. Sign in, choose the workspace when you have several, check that the consent page says your answer goes to `claude.ai`, and allow access.
+4. Ask Claude something like "What is on my shopping list?". The app appears under *Settings → Connected apps* in Koffan, where you can also disconnect it.
+
+With **Claude Code**, run `claude mcp add --transport http koffan https://koffan.example.com/mcp` and sign in from `/mcp`. Other MCP clients that support OAuth with dynamic registration work the same way (if you set `MCP_OAUTH_REDIRECT_ALLOWLIST`, add their callback address).
+
+**6. Troubleshooting**
+
+| Symptom | Likely cause |
+|---|---|
+| Claude: "Couldn't reach the server", and nothing in Koffan's log | Anthropic's servers cannot reach Koffan: not reachable from the internet, a DNS record that is missing or was only just created (wait for caches, up to 30 minutes), or country blocking in the proxy, firewall or router (allow the US). Check from outside as in step 4 |
+| Claude reaches `/.well-known/...` but connecting fails | Forward authentication in front of `/mcp` or `/oauth/*`, or `PUBLIC_URL` does not match the address in the connector |
+| `invalid_redirect_uri` when connecting | `MCP_OAUTH_REDIRECT_ALLOWLIST` does not include the client's callback address (Claude: `https://claude.ai/`) |
+| The consent page says the request "cannot be used" | The connector was registered again or the page was opened twice; start connecting again from Claude |
+| The consent page never appears, only Koffan's login | Sign in; you are sent back to the consent page afterwards |
+| Connected, but Claude sees no lists | The approval is for another workspace than the one you are looking at in Koffan; disconnect and connect again, choosing the workspace |
+| The connection stops working after a while | It was disconnected under Connected apps, the account left the workspace, `MULTI_USER` was switched, or it was unused for `MCP_OAUTH_REFRESH_TOKEN_TTL`; connect again |
 
 **Access and revoking.** Each approval lets one app act in one workspace: with accounts, as the person who approved it, for as long as they belong to that workspace; without accounts, in the shared workspace. Koffan keeps only hashes of tokens. *Settings → Connected apps* lists the apps you allowed and disconnects them. Access tokens last an hour and are renewed automatically; a connection that is not used for `MCP_OAUTH_REFRESH_TOKEN_TTL` (30 days) has to be approved again.
 
